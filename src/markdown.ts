@@ -4,6 +4,8 @@ import { BlogPost } from './types';
 
 const MARKDOWN_IMAGE_REGEX = /!\[[^\]]*]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)/g;
 const HTML_IMAGE_REGEX = /<img\s+[^>]*src=["']([^"']+)["'][^>]*>/gi;
+const TABLE_SEPARATOR_CELL_REGEX = /^:?-{3,}:?$/;
+const CODE_FENCE_REGEX = /^(```+|~~~+)/;
 
 function normalizeTitle(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -114,4 +116,92 @@ export function findNonRemoteImageReferences(content: string): string[] {
 
 export function isRemoteImageReference(reference: string): boolean {
   return isRemoteAssetUrl(reference);
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) {
+    return [];
+  }
+
+  let body = trimmed;
+  if (body.startsWith('|')) {
+    body = body.slice(1);
+  }
+  if (body.endsWith('|')) {
+    body = body.slice(0, -1);
+  }
+
+  const cells: string[] = [];
+  let current = '';
+  let escaped = false;
+
+  for (const char of body) {
+    if (char === '|' && !escaped) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+
+    current += char;
+    escaped = char === '\\' && !escaped;
+    if (char !== '\\') {
+      escaped = false;
+    }
+  }
+
+  cells.push(current.trim());
+  return cells;
+}
+
+function looksLikeMarkdownTableHeader(line: string): boolean {
+  const cells = splitMarkdownTableRow(line);
+  return cells.length > 1;
+}
+
+function looksLikeMarkdownTableSeparator(line: string, columnCount: number): boolean {
+  const cells = splitMarkdownTableRow(line);
+  return cells.length === columnCount && cells.every((cell) => TABLE_SEPARATOR_CELL_REGEX.test(cell));
+}
+
+function buildBasicMarkdownTableSeparator(columnCount: number): string {
+  return `| ${Array.from({ length: columnCount }, () => '---').join(' | ')} |`;
+}
+
+export function prepareHashnodeContent(content: string): string {
+  const lines = content.split('\n');
+  const normalized: string[] = [];
+  let activeFenceMarker: string | null = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const fenceMatch = CODE_FENCE_REGEX.exec(trimmed);
+
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (activeFenceMarker === null) {
+        activeFenceMarker = marker;
+      } else if (activeFenceMarker === marker) {
+        activeFenceMarker = null;
+      }
+
+      normalized.push(line);
+      continue;
+    }
+
+    if (activeFenceMarker === null && i + 1 < lines.length && looksLikeMarkdownTableHeader(line)) {
+      const columnCount = splitMarkdownTableRow(line).length;
+      if (looksLikeMarkdownTableSeparator(lines[i + 1], columnCount)) {
+        normalized.push(line);
+        normalized.push(buildBasicMarkdownTableSeparator(columnCount));
+        i += 1;
+        continue;
+      }
+    }
+
+    normalized.push(line);
+  }
+
+  return normalized.join('\n');
 }

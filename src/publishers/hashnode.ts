@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { BlogPost, HashnodeConfig, PublishResult } from '../types';
+import { prepareHashnodeContent } from '../markdown';
 
 const HASHNODE_API = 'https://gql.hashnode.com/';
 
@@ -23,7 +24,7 @@ export class HashnodePublisher {
 
       const input: Record<string, unknown> = {
         title: post.title,
-        contentMarkdown: post.content,
+        contentMarkdown: prepareHashnodeContent(post.content),
         publicationId: config.publicationId,
         tags,
         metaTags: {
